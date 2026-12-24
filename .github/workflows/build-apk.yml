@@ -151,4 +151,123 @@ jobs:
               android:viewportHeight="108">
               <path android:fillColor="#00E5FF" android:pathData="M31,31 L43,31 L56,67 L69,31 L81,31 L61,80 L51,80 Z" />
               <path android:fillColor="#FF5733" android:pathData="M27,27 L39,27 L54,68 L69,27 L81,27 L59,80 L49,80 Z" />
-          </
+          </vector>
+          """
+          adaptive_xml = """<?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/vidnova_bg_dark" />
+              <foreground android:drawable="@drawable/ic_vidnova_foreground" />
+          </adaptive-icon>
+          """
+          enter_xml = """<?xml version="1.0" encoding="utf-8"?>
+          <set xmlns:android="http://schemas.android.com/apk/res/android">
+              <alpha android:fromAlpha="0.0" android:toAlpha="1.0" android:duration="230" />
+              <scale
+                  android:fromXScale="0.96"
+                  android:toXScale="1.0"
+                  android:fromYScale="0.96"
+                  android:toYScale="1.0"
+                  android:pivotX="50%"
+                  android:pivotY="50%"
+                  android:duration="230" />
+          </set>
+          """
+          exit_xml = """<?xml version="1.0" encoding="utf-8"?>
+          <set xmlns:android="http://schemas.android.com/apk/res/android">
+              <alpha android:fromAlpha="1.0" android:toAlpha="0.0" android:duration="180" />
+          </set>
+          """
+          anim_style_xml = """<?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="VidNova.WindowAnim" parent="@android:style/Animation.Activity">
+                  <item name="android:activityOpenEnterAnimation">@anim/vidnova_enter</item>
+                  <item name="android:activityOpenExitAnimation">@anim/vidnova_exit</item>
+                  <item name="android:activityCloseEnterAnimation">@anim/vidnova_enter</item>
+                  <item name="android:activityCloseExitAnimation">@anim/vidnova_exit</item>
+              </style>
+          </resources>
+          """
+          splash_v31_xml = """<?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="VidNova.Splash" parent="Theme.AppCompat.NoActionBar">
+                  <item name="android:windowSplashScreenBackground">@color/vidnova_bg_dark</item>
+                  <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+                  <item name="android:windowSplashScreenIconBackgroundColor">@color/vidnova_bg_dark</item>
+                  <item name="android:windowAnimationStyle">@style/VidNova.WindowAnim</item>
+              </style>
+          </resources>
+          """
+
+          res_dirs = 0
+          for res in root.rglob("res"):
+              if not res.is_dir() or is_skipped(res):
+                  continue
+              if res.parent.name not in ("main", "debug") or res.parent.parent.name != "src":
+                  continue
+
+              for sub in ("values", "values-v31", "drawable", "mipmap-anydpi-v26", "anim"):
+                  (res / sub).mkdir(parents=True, exist_ok=True)
+
+              (res / "values/vidnova_colors.xml").write_text(color_xml.strip() + "\n", encoding="utf-8")
+              (res / "values/vidnova_anim_styles.xml").write_text(anim_style_xml.strip() + "\n", encoding="utf-8")
+              (res / "values-v31/vidnova_splash.xml").write_text(splash_v31_xml.strip() + "\n", encoding="utf-8")
+              (res / "drawable/ic_vidnova_foreground.xml").write_text(fg_xml.strip() + "\n", encoding="utf-8")
+              (res / "mipmap-anydpi-v26/ic_launcher.xml").write_text(adaptive_xml.strip() + "\n", encoding="utf-8")
+              (res / "mipmap-anydpi-v26/ic_launcher_round.xml").write_text(adaptive_xml.strip() + "\n", encoding="utf-8")
+              (res / "anim/vidnova_enter.xml").write_text(enter_xml.strip() + "\n", encoding="utf-8")
+              (res / "anim/vidnova_exit.xml").write_text(exit_xml.strip() + "\n", encoding="utf-8")
+
+              for mip in res.glob("mipmap-*"):
+                  if mip.name == "mipmap-anydpi-v26":
+                      continue
+                  for old_icon in mip.glob("ic_launcher*"):
+                      old_icon.unlink()
+
+              res_dirs += 1
+
+          themes = 0
+          for st in root.rglob("*.xml"):
+              if is_skipped(st) or "res" not in st.parts or st.name.startswith("vidnova_"):
+                  continue
+              text = st.read_text(encoding="utf-8", errors="ignore")
+              if "<style " not in text or "windowAnimationStyle" in text:
+                  continue
+              new_text = re.sub(
+                  r'(<style\b[^>]*name="[^"]*(?:Theme|AppTheme|BaseTheme|MainTheme)[^"]*"[^>]*>)',
+                  r'\1\n        <item name="android:windowAnimationStyle">@style/VidNova.WindowAnim</item>',
+                  text,
+              )
+              if new_text != text:
+                  st.write_text(new_text, encoding="utf-8")
+                  themes += 1
+
+          print(
+              f"res_files={res_files}, src_files={src_files}, "
+              f"manifests={manifests}, res_dirs={res_dirs}, themes={themes}"
+          )
+          EOF
+          python3 apply_vidnova.py
+          rm -f apply_vidnova.py
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Build Debug APK
+        run: |
+          if [ -f ./gradlew ]; then
+            chmod +x ./gradlew
+            ./gradlew assembleDebug --stacktrace
+          else
+            gradle assembleDebug --stacktrace
+          fi
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: VidNova-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
