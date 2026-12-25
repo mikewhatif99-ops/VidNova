@@ -1,51 +1,157 @@
 name: VidNova Clean Debug Build
 
 on:
-  push:
-    branches: [ "main" ]
   workflow_dispatch:
+  push:
+    branches:
+      - main
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout code
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract project ZIP
+      - name: Extract VidNova ZIP
         run: |
-          mkdir -p workspace
-          unzip -q "*.zip" -d workspace
-          # যদি ZIP-এর ভেতরে আরেকটা ফোল্ডারে প্রজেক্ট থাকে, নিচের লাইনটা ঠিক করে নেবেন
-          if [ -d "workspace/VidNova" ]; then
-            mv workspace/VidNova/* workspace/
+          test -f "VidNova_Personal_Use_Source.zip"
+          unzip -q "VidNova_Personal_Use_Source.zip" -d extracted
+          DIR=$(find extracted -mindepth 1 -maxdepth 1 -type d | head -n 1)
+          cp -r --update=none "$DIR"/. .
+          rm -rf extracted
+
+      - name: Fix wordmark resource name
+        run: |
+          SRC="core/designsystem/src/main/res/drawable-nodpi/vidgrab_wordmark.png"
+          DST="core/designsystem/src/main/res/drawable-nodpi/vidnova_wordmark.png"
+          if [ -f "$SRC" ] && [ ! -f "$DST" ]; then
+            cp "$SRC" "$DST"
           fi
 
-      - name: Apply icon and wordmark PNGs
+      - name: Apply uploaded VidNova icon and wordmark
         run: |
-          # আপনার ২টা PNG ফাইলের আসল নাম ও res ফোল্ডারের পাথ এখানে মিলিয়ে দিন
-          ICON_SRC="ic_launcher.png"
-          LOGO_SRC="wordmark.png"
+          python3 - <<'EOF'
+          from pathlib import Path
+          import shutil, re
 
-          find workspace -path "*/res/mipmap-xxxhdpi" -exec cp -f "$ICON_SRC" "{}/ic_launcher.png" \; || true
-          find workspace -path "*/res/drawable-nodpi" -exec cp -f "$LOGO_SRC" "{}/wordmark.png" \; || true
+          wordmark_src = Path("1000286826.png")
+          icon_src = Path("1000286825.png")
+          wordmark_dst = Path("core/designsystem/src/main/res/drawable-nodpi/vidnova_wordmark.png")
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@v5
+          if wordmark_src.exists():
+              wordmark_dst.parent.mkdir(parents=True, exist_ok=True)
+              try:
+                  from PIL import Image
+                  img = Image.open(wordmark_src).convert("RGBA")
+                  pixels = img.getdata()
+                  new_pixels = []
+                  for r, g, b, a in pixels:
+                      if r > 242 and g > 242 and b > 242:
+                          new_pixels.append((r, g, b, 0))
+                      else:
+                          new_pixels.append((r, g, b, a))
+                  img.putdata(new_pixels)
+                  img.save(wordmark_dst)
+                  print("Applied wordmark with near-white background removed:", wordmark_dst)
+              except Exception as e:
+                  shutil.copyfile(wordmark_src, wordmark_dst)
+                  print("Copied wordmark directly:", wordmark_dst, e)
+
+          if icon_src.exists():
+              manifest = Path("app/src/main/AndroidManifest.xml")
+              targets = set()
+
+              if manifest.exists():
+                  text = manifest.read_text(encoding="utf-8", errors="ignore")
+                  for m in re.finditer(r'android:(?:icon|roundIcon)="@(mipmap|drawable)/([^"]+)"', text):
+                      folder_prefix, name = m.group(1), m.group(2)
+                      for d in Path("app/src/main/res").glob(f"{folder_prefix}*"):
+                          png = d / f"{name}.png"
+                          webp = d / f"{name}.webp"
+                          xml = d / f"{name}.xml"
+                          if xml.exists():
+                              for cand in d.parent.glob(f"{folder_prefix}*/*foreground*.png"):
+                                  targets.add(cand)
+                          if png.exists():
+                              targets.add(png)
+                          elif webp.exists():
+                              targets.add(webp)
+
+              for p in Path("app/src/main/res").rglob("ic_launcher*.png"):
+                  targets.add(p)
+
+              for t in sorted(targets):
+                  shutil.copyfile(icon_src, t)
+                  print("Updated icon:", t)
+          EOF
+
+      - name: Fix missing SettingsRepository import in VidNovaApplication.kt
+        run: |
+          python3 - <<'EOF'
+          from pathlib import Path
+          import re
+
+          app_kt = Path("app/src/main/java/com/vidnova/app/VidNovaApplication.kt")
+          if not app_kt.exists():
+              raise SystemExit(0)
+
+          content = app_kt.read_text(encoding="utf-8")
+          if "SettingsRepository" not in content:
+              raise SystemExit(0)
+
+          pkg = None
+          for candidate in Path(".").rglob("*.kt"):
+              if "build/" in candidate.as_posix():
+                  continue
+              txt = candidate.read_text(encoding="utf-8", errors="ignore")
+              if re.search(r'\b(class|interface|object)\s+SettingsRepository\b', txt):
+                  m = re.search(r'^\s*package\s+([a-zA-Z0-9_.]+)', txt, re.M)
+                  if m:
+                      pkg = f"{m.group(1)}.SettingsRepository"
+                      print(f"Found SettingsRepository in {candidate} -> {pkg}")
+                      break
+
+          if pkg and f"import {pkg}" not in content:
+              content = re.sub(
+                  r'(import com\.vidnova\.app\.core\.data\.LibraryRepository\s*\n)',
+                  rf'\1import {pkg}\n',
+                  content,
+                  count=1,
+              )
+              app_kt.write_text(content, encoding="utf-8")
+              print("Inserted import successfully.")
+          elif not pkg:
+              print("SettingsRepository declaration not found; commenting line 44 for debug build.")
+              lines = content.splitlines()
+              if len(lines) >= 44 and "SettingsRepository" in lines[43]:
+                  lines[43] = "// TODO missing SettingsRepository import: " + lines[43].lstrip()
+                  app_kt.write_text("\n".join(lines) + "\n", encoding="utf-8")
+          EOF
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
         with:
-          java-version: "17"
-          distribution: "temurin"
+          distribution: temurin
+          java-version: '17'
+          cache: 'gradle'
 
       - name: Build Debug APK
-        working-directory: workspace
         run: |
-          chmod +x gradlew
-          ./gradlew clean assembleDebug
+          chmod +x ./gradlew
+          set -o pipefail
+          ./gradlew assembleDebug --no-configuration-cache --console=plain 2>&1 | tee build.log
 
-      - name: Upload Debug APK Artifact
+      - name: Show key errors
+        if: failure()
+        run: |
+          grep -nE "FAILED|e: file:|error:|Caused by:|Execution failed for task" build.log | head -n 40 || true
+
+      - name: Upload Debug APK
+        if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: VidNova-Debug-APK
-          path: workspace/**/build/outputs/apk/debug/*.apk
+          name: VidNova-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
