@@ -30,6 +30,63 @@ jobs:
             cp "$SRC" "$DST"
           fi
 
+      - name: Apply uploaded VidNova icon and wordmark
+        run: |
+          python3 - <<'EOF'
+          from pathlib import Path
+          import shutil, re
+
+          wordmark_src = Path("1000286826.png")
+          icon_src = Path("1000286825.png")
+          wordmark_dst = Path("core/designsystem/src/main/res/drawable-nodpi/vidnova_wordmark.png")
+
+          if wordmark_src.exists():
+              wordmark_dst.parent.mkdir(parents=True, exist_ok=True)
+              try:
+                  from PIL import Image
+                  img = Image.open(wordmark_src).convert("RGBA")
+                  pixels = img.getdata()
+                  new_pixels = []
+                  for r, g, b, a in pixels:
+                      if r > 242 and g > 242 and b > 242:
+                          new_pixels.append((r, g, b, 0))
+                      else:
+                          new_pixels.append((r, g, b, a))
+                  img.putdata(new_pixels)
+                  img.save(wordmark_dst)
+                  print("Applied wordmark with near-white background removed:", wordmark_dst)
+              except Exception as e:
+                  shutil.copyfile(wordmark_src, wordmark_dst)
+                  print("Copied wordmark directly:", wordmark_dst, e)
+
+          if icon_src.exists():
+              manifest = Path("app/src/main/AndroidManifest.xml")
+              targets = set()
+
+              if manifest.exists():
+                  text = manifest.read_text(encoding="utf-8", errors="ignore")
+                  for m in re.finditer(r'android:(?:icon|roundIcon)="@(mipmap|drawable)/([^"]+)"', text):
+                      folder_prefix, name = m.group(1), m.group(2)
+                      for d in Path("app/src/main/res").glob(f"{folder_prefix}*"):
+                          png = d / f"{name}.png"
+                          webp = d / f"{name}.webp"
+                          xml = d / f"{name}.xml"
+                          if xml.exists():
+                              for cand in d.parent.glob(f"{folder_prefix}*/*foreground*.png"):
+                                  targets.add(cand)
+                          if png.exists():
+                              targets.add(png)
+                          elif webp.exists():
+                              targets.add(webp)
+
+              for p in Path("app/src/main/res").rglob("ic_launcher*.png"):
+                  targets.add(p)
+
+              for t in sorted(targets):
+                  shutil.copyfile(icon_src, t)
+                  print("Updated icon:", t)
+          EOF
+
       - name: Fix missing SettingsRepository import in VidNovaApplication.kt
         run: |
           python3 - <<'EOF'
