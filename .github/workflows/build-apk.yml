@@ -13,22 +13,39 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      - name: Extract project ZIP
+        run: |
+          mkdir -p workspace
+          unzip -q "*.zip" -d workspace
+          # যদি ZIP-এর ভেতরে আরেকটা ফোল্ডারে প্রজেক্ট থাকে, নিচের লাইনটা ঠিক করে নেবেন
+          if [ -d "workspace/VidNova" ]; then
+            mv workspace/VidNova/* workspace/
+          fi
+
+      - name: Apply icon and wordmark PNGs
+        run: |
+          # আপনার ২টা PNG ফাইলের আসল নাম ও res ফোল্ডারের পাথ এখানে মিলিয়ে দিন
+          ICON_SRC="ic_launcher.png"
+          LOGO_SRC="wordmark.png"
+
+          find workspace -path "*/res/mipmap-xxxhdpi" -exec cp -f "$ICON_SRC" "{}/ic_launcher.png" \; || true
+          find workspace -path "*/res/drawable-nodpi" -exec cp -f "$LOGO_SRC" "{}/wordmark.png" \; || true
+
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           java-version: "17"
           distribution: "temurin"
-          cache: gradle
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
-
-      - name: Clean and Assemble Debug APK
-        run: ./gradlew clean assembleDebug
+      - name: Build Debug APK
+        working-directory: workspace
+        run: |
+          chmod +x gradlew
+          ./gradlew clean assembleDebug
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: VidNova-Debug-APK
-          path: app/build/outputs/apk/debug/*.apk
+          path: workspace/**/build/outputs/apk/debug/*.apk
           if-no-files-found: error
