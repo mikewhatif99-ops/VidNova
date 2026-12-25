@@ -19,8 +19,16 @@ jobs:
           test -f "VidNova_Personal_Use_Source.zip"
           unzip -q "VidNova_Personal_Use_Source.zip" -d extracted
           DIR=$(find extracted -mindepth 1 -maxdepth 1 -type d | head -n 1)
-          cp -rn "$DIR"/. .
+          cp -r --update=none "$DIR"/. .
           rm -rf extracted
+
+      - name: Fix wordmark resource name
+        run: |
+          SRC="core/designsystem/src/main/res/drawable-nodpi/vidgrab_wordmark.png"
+          DST="core/designsystem/src/main/res/drawable-nodpi/vidnova_wordmark.png"
+          if [ -f "$SRC" ] && [ ! -f "$DST" ]; then
+            cp "$SRC" "$DST"
+          fi
 
       - name: Set up Java 17
         uses: actions/setup-java@v4
@@ -32,9 +40,16 @@ jobs:
       - name: Build Debug APK
         run: |
           chmod +x ./gradlew
-          ./gradlew assembleDebug --no-configuration-cache --stacktrace
+          set -o pipefail
+          ./gradlew assembleDebug --no-configuration-cache --console=plain 2>&1 | tee build.log
+
+      - name: Show key errors
+        if: failure()
+        run: |
+          grep -nE "FAILED|e: file:|error:|Caused by:|Execution failed for task" build.log | head -n 40 || true
 
       - name: Upload Debug APK
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: VidNova-debug-apk
