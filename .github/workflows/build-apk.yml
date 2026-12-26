@@ -147,10 +147,6 @@ jobs:
 
           if home_screen.exists():
               htxt = home_screen.read_text(encoding="utf-8")
-              lines = htxt.splitlines()
-              for idx in range(max(0, 96), min(len(lines), 106)):
-                  print(f"HomeScreen.kt:{idx+1}: {lines[idx]}")
-
               htxt = htxt.replace(
                   "import com.vidnova.app.core.designsystem.R",
                   "import com.vidnova.app.feature.home.R",
@@ -163,49 +159,48 @@ jobs:
               home_screen.write_text(htxt, encoding="utf-8")
               print("Patched vidnova_wordmark references in HomeScreen.kt")
 
-          # Fix VidNovaApplication.kt line 44 SettingsRepository.current error
+          # Fix VidNovaApplication.kt line 44 SettingsRepository.current error (zip untouched)
           app_kt = proj_root / "app/src/main/java/com/vidnova/app/VidNovaApplication.kt"
           if app_kt.exists():
               atxt = app_kt.read_text(encoding="utf-8")
-              alines = atxt.splitlines()
-              print("=== VidNovaApplication.kt (lines 30-60) ===")
-              for idx in range(max(0, 29), min(len(alines), 60)):
-                  print(f"{idx+1}: {alines[idx]}")
 
-              repo_files = list(proj_root.rglob("SettingsRepository.kt"))
-              repo_pkg = None
-              for rf in repo_files:
-                  m = re.search(r'^\s*package\s+([a-zA-Z0-9_.]+)', rf.read_text(encoding="utf-8"), flags=re.M)
+              # LibraryRepository.kt থেকে importFolder প্যারামিটার টাইপ (String/File) বের করা
+              expects_file = False
+              for lib_kt in proj_root.rglob("LibraryRepository.kt"):
+                  ltxt = lib_kt.read_text(encoding="utf-8", errors="ignore")
+                  m = re.search(r'fun\s+importFolder\s*\([^)]*:\s*([^,)\n]+)', ltxt)
                   if m:
-                      repo_pkg = m.group(1)
-                      print("Found SettingsRepository package:", repo_pkg)
+                      expects_file = "File" in m.group(1)
+                      print("importFolder param type:", m.group(1).strip())
                       break
 
-              if repo_pkg and f"import {repo_pkg}.SettingsRepository" not in atxt:
-                  atxt = re.sub(
-                      r'^(package\s+[^\n]+\n)',
-                      rf'\1\nimport {repo_pkg}.SettingsRepository\n',
-                      atxt,
-                      count=1,
-                      flags=re.M,
-                  )
+              # downloadDir থাকা SettingsRepository-জাতীয় ক্লাস/প্যাকেজ খুঁজে বের করা
+              repo_fqcn = None
+              for kt in proj_root.rglob("*.kt"):
+                  if kt == app_kt:
+                      continue
+                  ktxt = kt.read_text(encoding="utf-8", errors="ignore")
+                  if "downloadDir" in ktxt and ("class " in ktxt or "interface " in ktxt or "object " in ktxt):
+                      pm = re.search(r'^\s*package\s+([a-zA-Z0-9_.]+)', ktxt, flags=re.M)
+                      cm = re.search(r'\b(?:class|interface|object)\s+([A-Za-z0-9_]*Settings[A-Za-z0-9_]*)\b', ktxt)
+                      if pm and cm:
+                          repo_fqcn = f"{pm.group(1)}.{cm.group(1)}"
+                          print("Detected settings type:", repo_fqcn, "in", kt)
+                          break
 
-              if "SettingsRepository.current" in atxt:
-                  atxt = atxt.replace(
-                      "SettingsRepository.current",
-                      "runCatching { get<SettingsRepository>() }.getOrNull()",
-                  )
-                  if "import org.koin.android.ext.android.get" not in atxt:
-                      atxt = re.sub(
-                          r'^(package\s+[^\n]+\n)',
-                          r'\1\nimport org.koin.android.ext.android.get\n',
-                          atxt,
-                          count=1,
-                          flags=re.M,
-                      )
-
-              app_kt.write_text(atxt, encoding="utf-8")
-              print("Patched VidNovaApplication.kt")
+              pattern = r'library\.importFolder\([^)]*downloadDir[^)]*\)'
+              if re.search(pattern, atxt):
+                  if expects_file:
+                      fallback = 'java.io.File(getExternalFilesDir(null) ?: filesDir, "Downloads")'
+                      getter = f"org.koin.core.context.GlobalContext.get().get<{repo_fqcn}>().current().downloadDir" if repo_fqcn else fallback
+                      replacement = f"library.importFolder(runCatching {{ {getter} }}.getOrElse {{ {fallback} }})"
+                  else:
+                      fallback = 'java.io.File(getExternalFilesDir(null) ?: filesDir, "Downloads").absolutePath'
+                      getter = f"org.koin.core.context.GlobalContext.get().get<{repo_fqcn}>().current().downloadDir.toString()" if repo_fqcn else fallback
+                      replacement = f"library.importFolder(runCatching {{ {getter} }}.getOrElse {{ {fallback} }})"
+                  atxt = re.sub(pattern, replacement, atxt)
+                  app_kt.write_text(atxt, encoding="utf-8")
+                  print("Patched VidNovaApplication.kt importFolder line")
 
           with open(Path.home() / "proj_root.txt", "w") as f:
               f.write(str(proj_root.resolve()))
