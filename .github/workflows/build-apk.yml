@@ -164,7 +164,6 @@ jobs:
           if app_kt.exists():
               atxt = app_kt.read_text(encoding="utf-8")
 
-              # LibraryRepository.kt থেকে importFolder প্যারামিটার টাইপ (String/File) বের করা
               expects_file = False
               for lib_kt in proj_root.rglob("LibraryRepository.kt"):
                   ltxt = lib_kt.read_text(encoding="utf-8", errors="ignore")
@@ -174,33 +173,35 @@ jobs:
                       print("importFolder param type:", m.group(1).strip())
                       break
 
-              # downloadDir থাকা SettingsRepository-জাতীয় ক্লাস/প্যাকেজ খুঁজে বের করা
-              repo_fqcn = None
-              for kt in proj_root.rglob("*.kt"):
-                  if kt == app_kt:
-                      continue
-                  ktxt = kt.read_text(encoding="utf-8", errors="ignore")
-                  if "downloadDir" in ktxt and ("class " in ktxt or "interface " in ktxt or "object " in ktxt):
-                      pm = re.search(r'^\s*package\s+([a-zA-Z0-9_.]+)', ktxt, flags=re.M)
-                      cm = re.search(r'\b(?:class|interface|object)\s+([A-Za-z0-9_]*Settings[A-Za-z0-9_]*)\b', ktxt)
-                      if pm and cm:
-                          repo_fqcn = f"{pm.group(1)}.{cm.group(1)}"
-                          print("Detected settings type:", repo_fqcn, "in", kt)
-                          break
+              fallback = (
+                  'java.io.File(getExternalFilesDir(null) ?: filesDir, "Downloads")'
+                  if expects_file
+                  else 'java.io.File(getExternalFilesDir(null) ?: filesDir, "Downloads").absolutePath'
+              )
 
-              pattern = r'library\.importFolder\([^)]*downloadDir[^)]*\)'
-              if re.search(pattern, atxt):
-                  if expects_file:
-                      fallback = 'java.io.File(getExternalFilesDir(null) ?: filesDir, "Downloads")'
-                      getter = f"org.koin.core.context.GlobalContext.get().get<{repo_fqcn}>().current().downloadDir" if repo_fqcn else fallback
-                      replacement = f"library.importFolder(runCatching {{ {getter} }}.getOrElse {{ {fallback} }})"
-                  else:
-                      fallback = 'java.io.File(getExternalFilesDir(null) ?: filesDir, "Downloads").absolutePath'
-                      getter = f"org.koin.core.context.GlobalContext.get().get<{repo_fqcn}>().current().downloadDir.toString()" if repo_fqcn else fallback
-                      replacement = f"library.importFolder(runCatching {{ {getter} }}.getOrElse {{ {fallback} }})"
-                  atxt = re.sub(pattern, replacement, atxt)
-                  app_kt.write_text(atxt, encoding="utf-8")
-                  print("Patched VidNovaApplication.kt importFolder line")
+              # ১) মাল্টি-লাইন importFolder(...) কল বদলানো
+              new_atxt, count = re.subn(
+                  r'library\.importFolder\([\s\S]*?SettingsRepository[\s\S]*?\)',
+                  f"library.importFolder({fallback})",
+                  atxt,
+                  flags=re.M,
+              )
+
+              # ২) তাও না মিললে সরাসরি get<SettingsRepository>().current() অংশ রিপ্লেস করা
+              if count == 0 and "SettingsRepository" in new_atxt:
+                  new_atxt, count = re.subn(
+                      r'get<SettingsRepository>\(\)\s*\.\s*current\(\)\s*\.\s*downloadDir',
+                      fallback if expects_file else f"{fallback}",
+                      new_atxt,
+                  )
+                  if count == 0:
+                      new_atxt = new_atxt.replace("get<SettingsRepository>().current()", "null")
+                      count = 1 if new_atxt != atxt else 0
+
+              # ৩) অপ্রয়োজনীয় koin get import থাকলে সরাতে হবে না, শুধু ফাইল সেভ করা
+              atxt = new_atxt
+              app_kt.write_text(atxt, encoding="utf-8")
+              print(f"Patched VidNovaApplication.kt (matches={count})")
 
           with open(Path.home() / "proj_root.txt", "w") as f:
               f.write(str(proj_root.resolve()))
