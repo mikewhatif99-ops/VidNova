@@ -159,49 +159,18 @@ jobs:
               home_screen.write_text(htxt, encoding="utf-8")
               print("Patched vidnova_wordmark references in HomeScreen.kt")
 
-          # Fix VidNovaApplication.kt line 44 SettingsRepository.current error (zip untouched)
+          # Override VidNovaApplication.kt from uploaded file if present (no fragile regex)
           app_kt = proj_root / "app/src/main/java/com/vidnova/app/VidNovaApplication.kt"
-          if app_kt.exists():
+          app_candidates = list(root.glob("VidNovaApplication.kt")) + list(root.glob("ui_patch/VidNovaApplication.kt"))
+          if app_candidates:
+              app_kt.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copy2(app_candidates[0], app_kt)
+              print(f"Applied override {app_candidates[0]} -> {app_kt}")
+          elif app_kt.exists():
               atxt = app_kt.read_text(encoding="utf-8")
-
-              expects_file = False
-              for lib_kt in proj_root.rglob("LibraryRepository.kt"):
-                  ltxt = lib_kt.read_text(encoding="utf-8", errors="ignore")
-                  m = re.search(r'fun\s+importFolder\s*\([^)]*:\s*([^,)\n]+)', ltxt)
-                  if m:
-                      expects_file = "File" in m.group(1)
-                      print("importFolder param type:", m.group(1).strip())
-                      break
-
-              fallback = (
-                  'java.io.File(getExternalFilesDir(null) ?: filesDir, "Downloads")'
-                  if expects_file
-                  else 'java.io.File(getExternalFilesDir(null) ?: filesDir, "Downloads").absolutePath'
-              )
-
-              # ১) মাল্টি-লাইন importFolder(...) কল বদলানো
-              new_atxt, count = re.subn(
-                  r'library\.importFolder\([\s\S]*?SettingsRepository[\s\S]*?\)',
-                  f"library.importFolder({fallback})",
-                  atxt,
-                  flags=re.M,
-              )
-
-              # ২) তাও না মিললে সরাসরি get<SettingsRepository>().current() অংশ রিপ্লেস করা
-              if count == 0 and "SettingsRepository" in new_atxt:
-                  new_atxt, count = re.subn(
-                      r'get<SettingsRepository>\(\)\s*\.\s*current\(\)\s*\.\s*downloadDir',
-                      fallback if expects_file else f"{fallback}",
-                      new_atxt,
-                  )
-                  if count == 0:
-                      new_atxt = new_atxt.replace("get<SettingsRepository>().current()", "null")
-                      count = 1 if new_atxt != atxt else 0
-
-              # ৩) অপ্রয়োজনীয় koin get import থাকলে সরাতে হবে না, শুধু ফাইল সেভ করা
-              atxt = new_atxt
+              atxt = re.sub(r'[^;\n]*SettingsRepository[^;\n]*\n?', '', atxt)
               app_kt.write_text(atxt, encoding="utf-8")
-              print(f"Patched VidNovaApplication.kt (matches={count})")
+              print("Fallback cleaned SettingsRepository line in VidNovaApplication.kt")
 
           with open(Path.home() / "proj_root.txt", "w") as f:
               f.write(str(proj_root.resolve()))
