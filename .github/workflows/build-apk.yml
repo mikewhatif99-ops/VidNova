@@ -33,35 +33,28 @@ jobs:
               shutil.rmtree(work)
           work.mkdir()
 
-          # ১. রিপোজিটরির যেকোনো zip ফাইল খুঁজে আনজিপ করা
           zips = list(root.glob("*.zip"))
           if not zips:
               raise SystemExit("ERROR: রিপোজিটরিতে কোনো .zip ফাইল পাওয়া যায়নি!")
-          
+
           zip_path = zips[0]
           print("Unzipping:", zip_path)
           with zipfile.ZipFile(zip_path, "r") as zf:
               zf.extractall(work)
 
-          # ২. জিপের ভেতরে gradlew কোথায় আছে তা খুঁজে বের করা
           gradlews = list(work.rglob("gradlew"))
           if not gradlews:
               raise SystemExit("ERROR: zip ফাইলের ভেতরে gradlew পাওয়া যায়নি!")
-          
+
           proj_root = gradlews[0].parent
           print("Detected project root:", proj_root)
 
-          # ৩. জিপের বাইরে রাখা নতুন ফাইলগুলো ঠিক জায়গায় কপি করা (Theme.kt ডুপ্লিকেট না করে)
           theme_dirs = list(proj_root.rglob("core/designsystem/src/main/java/com/vidnova/app/core/designsystem"))
-          if theme_dirs:
-              theme_dir = theme_dirs[0]
-          else:
-              theme_dir = proj_root / "core/designsystem/src/main/java/com/vidnova/app/core/designsystem"
-              theme_dir.mkdir(parents=True, exist_ok=True)
+          theme_dir = theme_dirs[0] if theme_dirs else (proj_root / "core/designsystem/src/main/java/com/vidnova/app/core/designsystem")
+          theme_dir.mkdir(parents=True, exist_ok=True)
 
           pkg = "com.vidnova.app.core.designsystem"
 
-          # ui_patch ফোল্ডারে বা সরাসরি রুটে যেকোনো জায়গায় ফাইল থাকুক, খুঁজে নেবে
           for name in ["VidNovaTheme.kt", "NovaDownloadRow.kt"]:
               candidates = list(root.glob(name)) + list(root.glob(f"ui_patch/{name}"))
               if candidates:
@@ -78,7 +71,44 @@ jobs:
                   dst.write_text(txt, encoding="utf-8")
                   print(f"Applied {src} -> {dst}")
 
-          # পরবর্তী ধাপের জন্য project_root সেভ করা
+          row_dst = theme_dir / "NovaDownloadRow.kt"
+          if row_dst.exists():
+              rtxt = row_dst.read_text(encoding="utf-8")
+              rtxt = re.sub(
+                  r'^import\s+androidx\.compose\.material\.icons\..*\n',
+                  '',
+                  rtxt,
+                  flags=re.M
+              )
+              icon_imports = (
+                  "import androidx.compose.material.icons.Icons\n"
+                  "import androidx.compose.material.icons.filled.Delete\n"
+                  "import androidx.compose.material.icons.filled.Download\n"
+                  "import androidx.compose.material.icons.filled.Pause\n"
+                  "import androidx.compose.material.icons.filled.PlayArrow\n"
+              )
+              rtxt = re.sub(
+                  r'^(package\s+[^\n]+\n)',
+                  r'\1\n' + icon_imports,
+                  rtxt,
+                  count=1,
+                  flags=re.M
+              )
+              row_dst.write_text(rtxt, encoding="utf-8")
+              print("Fixed icons imports in:", row_dst)
+
+          for gradle_name in ["build.gradle.kts", "build.gradle"]:
+              gfile = proj_root / "core/designsystem" / gradle_name
+              if gfile.exists():
+                  gtxt = gfile.read_text(encoding="utf-8")
+                  if "material-icons-extended" not in gtxt:
+                      dep_line = '    implementation("androidx.compose.material:material-icons-extended")\n'
+                      if "dependencies {" in gtxt:
+                          gtxt = gtxt.replace("dependencies {\n", "dependencies {\n" + dep_line, 1)
+                          gfile.write_text(gtxt, encoding="utf-8")
+                          print("Added material-icons-extended to", gfile)
+                  break
+
           with open(Path.home() / "proj_root.txt", "w") as f:
               f.write(str(proj_root.resolve()))
           EOF
