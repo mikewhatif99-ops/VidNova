@@ -136,6 +136,8 @@ jobs:
           ]:
               mod_res.mkdir(parents=True, exist_ok=True)
               if extra_wm:
+                  for old_xml in mod_res.glob("vidnova_wordmark.*"):
+                      old_xml.unlink()
                   shutil.copy2(extra_wm[0], mod_res / extra_wm[0].name)
                   print("Copied wordmark asset:", extra_wm[0], "->", mod_res)
               else:
@@ -160,6 +162,50 @@ jobs:
               )
               home_screen.write_text(htxt, encoding="utf-8")
               print("Patched vidnova_wordmark references in HomeScreen.kt")
+
+          # Fix VidNovaApplication.kt line 44 SettingsRepository.current error
+          app_kt = proj_root / "app/src/main/java/com/vidnova/app/VidNovaApplication.kt"
+          if app_kt.exists():
+              atxt = app_kt.read_text(encoding="utf-8")
+              alines = atxt.splitlines()
+              print("=== VidNovaApplication.kt (lines 30-60) ===")
+              for idx in range(max(0, 29), min(len(alines), 60)):
+                  print(f"{idx+1}: {alines[idx]}")
+
+              repo_files = list(proj_root.rglob("SettingsRepository.kt"))
+              repo_pkg = None
+              for rf in repo_files:
+                  m = re.search(r'^\s*package\s+([a-zA-Z0-9_.]+)', rf.read_text(encoding="utf-8"), flags=re.M)
+                  if m:
+                      repo_pkg = m.group(1)
+                      print("Found SettingsRepository package:", repo_pkg)
+                      break
+
+              if repo_pkg and f"import {repo_pkg}.SettingsRepository" not in atxt:
+                  atxt = re.sub(
+                      r'^(package\s+[^\n]+\n)',
+                      rf'\1\nimport {repo_pkg}.SettingsRepository\n',
+                      atxt,
+                      count=1,
+                      flags=re.M,
+                  )
+
+              if "SettingsRepository.current" in atxt:
+                  atxt = atxt.replace(
+                      "SettingsRepository.current",
+                      "runCatching { get<SettingsRepository>() }.getOrNull()",
+                  )
+                  if "import org.koin.android.ext.android.get" not in atxt:
+                      atxt = re.sub(
+                          r'^(package\s+[^\n]+\n)',
+                          r'\1\nimport org.koin.android.ext.android.get\n',
+                          atxt,
+                          count=1,
+                          flags=re.M,
+                      )
+
+              app_kt.write_text(atxt, encoding="utf-8")
+              print("Patched VidNovaApplication.kt")
 
           with open(Path.home() / "proj_root.txt", "w") as f:
               f.write(str(proj_root.resolve()))
