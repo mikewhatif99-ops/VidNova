@@ -118,6 +118,35 @@ jobs:
                           print("Added material-icons-extended to", gfile)
                   break
 
+          # vidnova_wordmark drawable চেক ও fallback
+          wordmark_files = list(proj_root.rglob("vidnova_wordmark.*"))
+          home_screen = proj_root / "feature/home/src/main/java/com/vidnova/app/feature/home/HomeScreen.kt"
+          if not wordmark_files and home_screen.exists():
+              # রিপো বা ui_patch-এ থাকলে কপি করুন
+              extra_wm = list(root.rglob("vidnova_wordmark.*"))
+              if extra_wm:
+                  res_dirs = list((proj_root / "feature/home/src/main/res").glob("drawable*"))
+                  target_res = res_dirs[0] if res_dirs else (proj_root / "feature/home/src/main/res/drawable")
+                  target_res.mkdir(parents=True, exist_ok=True)
+                  shutil.copy2(extra_wm[0], target_res / extra_wm[0].name)
+                  print("Copied wordmark asset:", extra_wm[0])
+              else:
+                  # না থাকলে মিনিমাল vector drawable তৈরি করা
+                  drawable_dir = proj_root / "feature/home/src/main/res/drawable"
+                  drawable_dir.mkdir(parents=True, exist_ok=True)
+                  xml_path = drawable_dir / "vidnova_wordmark.xml"
+                  xml_path.write_text(
+                      '<vector xmlns:android="http://schemas.android.com/apk/res/android"\n'
+                      '    android:width="120dp"\n'
+                      '    android:height="28dp"\n'
+                      '    android:viewportWidth="120"\n'
+                      '    android:viewportHeight="28">\n'
+                      '    <path android:fillColor="#FFFFFF" android:pathData="M4,4h112v20h-112z" />\n'
+                      '</vector>\n',
+                      encoding="utf-8"
+                  )
+                  print("Created fallback drawable:", xml_path)
+
           with open(Path.home() / "proj_root.txt", "w") as f:
               f.write(str(proj_root.resolve()))
           EOF
@@ -128,7 +157,7 @@ jobs:
           echo "Building inside: $PROJ_ROOT"
           cd "$PROJ_ROOT"
           chmod +x gradlew
-          ./gradlew :core:designsystem:compileDebugKotlin assembleDebug --no-configuration-cache --console=plain
+          ./gradlew assembleDebug --no-configuration-cache --console=plain
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
