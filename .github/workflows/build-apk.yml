@@ -80,13 +80,22 @@ jobs:
                   rtxt,
                   flags=re.M
               )
-              icon_imports = (
-                  "import androidx.compose.material.icons.Icons\n"
-                  "import androidx.compose.material.icons.filled.Delete\n"
-                  "import androidx.compose.material.icons.filled.Download\n"
-                  "import androidx.compose.material.icons.filled.Pause\n"
-                  "import androidx.compose.material.icons.filled.PlayArrow\n"
-              )
+
+              style_map = {
+                  "Default": "filled",
+                  "Filled": "filled",
+                  "Rounded": "rounded",
+                  "Outlined": "outlined",
+                  "Sharp": "sharp",
+                  "TwoTone": "twotone",
+              }
+              matches = set(re.findall(r'\bIcons\.(Default|Filled|Rounded|Outlined|Sharp|TwoTone)\.([A-Za-z0-9_]+)\b', rtxt))
+              imports = ["import androidx.compose.material.icons.Icons"]
+              for style, icon_name in sorted(matches):
+                  subpkg = style_map[style]
+                  imports.append(f"import androidx.compose.material.icons.{subpkg}.{icon_name}")
+
+              icon_imports = "\n".join(imports) + "\n"
               rtxt = re.sub(
                   r'^(package\s+[^\n]+\n)',
                   r'\1\n' + icon_imports,
@@ -95,7 +104,7 @@ jobs:
                   flags=re.M
               )
               row_dst.write_text(rtxt, encoding="utf-8")
-              print("Fixed icons imports in:", row_dst)
+              print("Auto-fixed icons imports in:", row_dst, "->", sorted(matches))
 
           for gradle_name in ["build.gradle.kts", "build.gradle"]:
               gfile = proj_root / "core/designsystem" / gradle_name
