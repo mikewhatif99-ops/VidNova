@@ -20,28 +20,52 @@ jobs:
         with:
           java-version: '17'
           distribution: 'temurin'
-          cache: 'gradle'
 
-      - name: Apply UI Patch (Fixed - No duplicate Theme.kt)
+      - name: Unzip project & Apply UI Patch
         run: |
           python3 - << 'EOF'
-          import re
+          import zipfile, re, shutil
           from pathlib import Path
 
-          patch_dir = Path("ui_patch")
-          theme_dir = Path("core/designsystem/src/main/java/com/vidnova/app/core/designsystem")
+          root = Path(".")
+          work = Path("project_src")
+          if work.exists():
+              shutil.rmtree(work)
+          work.mkdir()
+
+          # ১. রিপোজিটরির যেকোনো zip ফাইল খুঁজে আনজিপ করা
+          zips = list(root.glob("*.zip"))
+          if not zips:
+              raise SystemExit("ERROR: রিপোজিটরিতে কোনো .zip ফাইল পাওয়া যায়নি!")
+          
+          zip_path = zips[0]
+          print("Unzipping:", zip_path)
+          with zipfile.ZipFile(zip_path, "r") as zf:
+              zf.extractall(work)
+
+          # ২. জিপের ভেতরে gradlew কোথায় আছে তা খুঁজে বের করা
+          gradlews = list(work.rglob("gradlew"))
+          if not gradlews:
+              raise SystemExit("ERROR: zip ফাইলের ভেতরে gradlew পাওয়া যায়নি!")
+          
+          proj_root = gradlews[0].parent
+          print("Detected project root:", proj_root)
+
+          # ৩. জিপের বাইরে রাখা নতুন ফাইলগুলো ঠিক জায়গায় কপি করা (Theme.kt ডুপ্লিকেট না করে)
+          theme_dirs = list(proj_root.rglob("core/designsystem/src/main/java/com/vidnova/app/core/designsystem"))
+          if theme_dirs:
+              theme_dir = theme_dirs[0]
+          else:
+              theme_dir = proj_root / "core/designsystem/src/main/java/com/vidnova/app/core/designsystem"
+              theme_dir.mkdir(parents=True, exist_ok=True)
+
           pkg = "com.vidnova.app.core.designsystem"
 
-          if not patch_dir.exists():
-              print("No ui_patch directory found, skipping.")
-              raise SystemExit(0)
-
-          theme_dir.mkdir(parents=True, exist_ok=True)
-
-          # শুধু নির্দিষ্ট ফাইলগুলো কপি হবে, Theme.kt ওভাররাইট হবে না
+          # ui_patch ফোল্ডারে বা সরাসরি রুটে যেকোনো জায়গায় ফাইল থাকুক, খুঁজে নেবে
           for name in ["VidNovaTheme.kt", "NovaDownloadRow.kt"]:
-              src = patch_dir / name
-              if src.exists():
+              candidates = list(root.glob(name)) + list(root.glob(f"ui_patch/{name}"))
+              if candidates:
+                  src = candidates[0]
                   txt = src.read_text(encoding="utf-8")
                   txt = re.sub(
                       r'^\s*package\s+[a-zA-Z0-9_.]+',
@@ -52,17 +76,23 @@ jobs:
                   )
                   dst = theme_dir / name
                   dst.write_text(txt, encoding="utf-8")
-                  print("Applied:", dst)
+                  print(f"Applied {src} -> {dst}")
+
+          # পরবর্তী ধাপের জন্য project_root সেভ করা
+          with open(Path.home() / "proj_root.txt", "w") as f:
+              f.write(str(proj_root.resolve()))
           EOF
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
-
       - name: Build Debug APK
-        run: ./gradlew :core:designsystem:compileDebugKotlin assembleDebug --no-configuration-cache --console=plain
+        run: |
+          PROJ_ROOT=$(cat "$HOME/proj_root.txt")
+          echo "Building inside: $PROJ_ROOT"
+          cd "$PROJ_ROOT"
+          chmod +x gradlew
+          ./gradlew :core:designsystem:compileDebugKotlin assembleDebug --no-configuration-cache --console=plain
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: VidNova-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: project_src/**/build/outputs/apk/debug/*.apk
