@@ -13,7 +13,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
@@ -118,34 +118,48 @@ jobs:
                           print("Added material-icons-extended to", gfile)
                   break
 
-          # vidnova_wordmark drawable চেক ও fallback
-          wordmark_files = list(proj_root.rglob("vidnova_wordmark.*"))
+          # vidnova_wordmark drawable + R-import fix
           home_screen = proj_root / "feature/home/src/main/java/com/vidnova/app/feature/home/HomeScreen.kt"
-          if not wordmark_files and home_screen.exists():
-              # রিপো বা ui_patch-এ থাকলে কপি করুন
-              extra_wm = list(root.rglob("vidnova_wordmark.*"))
+          wordmark_xml = (
+              '<vector xmlns:android="http://schemas.android.com/apk/res/android"\n'
+              '    android:width="120dp"\n'
+              '    android:height="28dp"\n'
+              '    android:viewportWidth="120"\n'
+              '    android:viewportHeight="28">\n'
+              '    <path android:fillColor="#FFFFFF" android:pathData="M4,4h112v20h-112z" />\n'
+              '</vector>\n'
+          )
+          extra_wm = list(root.rglob("vidnova_wordmark.*"))
+          for mod_res in [
+              proj_root / "feature/home/src/main/res/drawable",
+              proj_root / "core/designsystem/src/main/res/drawable",
+          ]:
+              mod_res.mkdir(parents=True, exist_ok=True)
               if extra_wm:
-                  res_dirs = list((proj_root / "feature/home/src/main/res").glob("drawable*"))
-                  target_res = res_dirs[0] if res_dirs else (proj_root / "feature/home/src/main/res/drawable")
-                  target_res.mkdir(parents=True, exist_ok=True)
-                  shutil.copy2(extra_wm[0], target_res / extra_wm[0].name)
-                  print("Copied wordmark asset:", extra_wm[0])
+                  shutil.copy2(extra_wm[0], mod_res / extra_wm[0].name)
+                  print("Copied wordmark asset:", extra_wm[0], "->", mod_res)
               else:
-                  # না থাকলে মিনিমাল vector drawable তৈরি করা
-                  drawable_dir = proj_root / "feature/home/src/main/res/drawable"
-                  drawable_dir.mkdir(parents=True, exist_ok=True)
-                  xml_path = drawable_dir / "vidnova_wordmark.xml"
-                  xml_path.write_text(
-                      '<vector xmlns:android="http://schemas.android.com/apk/res/android"\n'
-                      '    android:width="120dp"\n'
-                      '    android:height="28dp"\n'
-                      '    android:viewportWidth="120"\n'
-                      '    android:viewportHeight="28">\n'
-                      '    <path android:fillColor="#FFFFFF" android:pathData="M4,4h112v20h-112z" />\n'
-                      '</vector>\n',
-                      encoding="utf-8"
-                  )
+                  xml_path = mod_res / "vidnova_wordmark.xml"
+                  xml_path.write_text(wordmark_xml, encoding="utf-8")
                   print("Created fallback drawable:", xml_path)
+
+          if home_screen.exists():
+              htxt = home_screen.read_text(encoding="utf-8")
+              lines = htxt.splitlines()
+              for idx in range(max(0, 96), min(len(lines), 106)):
+                  print(f"HomeScreen.kt:{idx+1}: {lines[idx]}")
+
+              htxt = htxt.replace(
+                  "import com.vidnova.app.core.designsystem.R",
+                  "import com.vidnova.app.feature.home.R",
+              )
+              htxt = re.sub(
+                  r'(?<!drawable\.)\bvidnova_wordmark\b',
+                  "R.drawable.vidnova_wordmark",
+                  htxt,
+              )
+              home_screen.write_text(htxt, encoding="utf-8")
+              print("Patched vidnova_wordmark references in HomeScreen.kt")
 
           with open(Path.home() / "proj_root.txt", "w") as f:
               f.write(str(proj_root.resolve()))
