@@ -22,14 +22,6 @@ jobs:
           cp -r --update=none "$DIR"/. .
           rm -rf extracted
 
-      - name: Fix wordmark resource name
-        run: |
-          SRC="core/designsystem/src/main/res/drawable-nodpi/vidgrab_wordmark.png"
-          DST="core/designsystem/src/main/res/drawable-nodpi/vidnova_wordmark.png"
-          if [ -f "$SRC" ] && [ ! -f "$DST" ]; then
-            cp "$SRC" "$DST"
-          fi
-
       - name: Apply uploaded VidNova icon and wordmark
         run: |
           python3 - <<'EOF'
@@ -38,53 +30,101 @@ jobs:
 
           wordmark_src = Path("1000286826.png")
           icon_src = Path("1000286825.png")
-          wordmark_dst = Path("core/designsystem/src/main/res/drawable-nodpi/vidnova_wordmark.png")
 
+          wordmark_dst = Path("core/designsystem/src/main/res/drawable-nodpi/vidnova_wordmark.png")
           if wordmark_src.exists():
               wordmark_dst.parent.mkdir(parents=True, exist_ok=True)
               try:
                   from PIL import Image
                   img = Image.open(wordmark_src).convert("RGBA")
-                  pixels = img.getdata()
-                  new_pixels = []
-                  for r, g, b, a in pixels:
-                      if r > 242 and g > 242 and b > 242:
-                          new_pixels.append((r, g, b, 0))
-                      else:
-                          new_pixels.append((r, g, b, a))
-                  img.putdata(new_pixels)
+                  px = [
+                      (r, g, b, 0) if (r > 242 and g > 242 and b > 242) else (r, g, b, a)
+                      for r, g, b, a in img.getdata()
+                  ]
+                  img.putdata(px)
                   img.save(wordmark_dst)
-                  print("Applied wordmark with near-white background removed:", wordmark_dst)
+                  print("Wordmark applied (bg cleaned):", wordmark_dst)
               except Exception as e:
                   shutil.copyfile(wordmark_src, wordmark_dst)
-                  print("Copied wordmark directly:", wordmark_dst, e)
+                  print("Wordmark copied directly:", wordmark_dst, e)
 
           if icon_src.exists():
+              res_root = Path("app/src/main/res")
               manifest = Path("app/src/main/AndroidManifest.xml")
               targets = set()
 
               if manifest.exists():
                   text = manifest.read_text(encoding="utf-8", errors="ignore")
                   for m in re.finditer(r'android:(?:icon|roundIcon)="@(mipmap|drawable)/([^"]+)"', text):
-                      folder_prefix, name = m.group(1), m.group(2)
-                      for d in Path("app/src/main/res").glob(f"{folder_prefix}*"):
-                          png = d / f"{name}.png"
-                          webp = d / f"{name}.webp"
-                          xml = d / f"{name}.xml"
-                          if xml.exists():
-                              for cand in d.parent.glob(f"{folder_prefix}*/*foreground*.png"):
-                                  targets.add(cand)
-                          if png.exists():
-                              targets.add(png)
-                          elif webp.exists():
-                              targets.add(webp)
+                      prefix, name = m.group(1), m.group(2)
+                      for d in res_root.glob(f"{prefix}*"):
+                          xml_path = d / f"{name}.xml"
+                          png_path = d / f"{name}.png"
+                          webp_path = d / f"{name}.webp"
+                          if xml_path.exists():
+                              xml_txt = xml_path.read_text(encoding="utf-8", errors="ignore")
+                              for ref in re.findall(r'@(?:mipmap|drawable)/([a-zA-Z0-9_]+)', xml_txt):
+                                  for sub in res_root.glob(f"{prefix}*"):
+                                      targets.add(sub / f"{ref}.png")
+                                  for sub in res_root.glob("drawable*"):
+                                      targets.add(sub / f"{ref}.png")
+                          if webp_path.exists() and not png_path.exists():
+                              targets.add(png_path)
+                          else:
+                              targets.add(png_path)
 
-              for p in Path("app/src/main/res").rglob("ic_launcher*.png"):
+              for p in res_root.rglob("ic_launcher*.png"):
                   targets.add(p)
 
+              if not targets:
+                  targets.add(res_root / "mipmap-xxxhdpi/ic_launcher.png")
+
               for t in sorted(targets):
+                  t.parent.mkdir(parents=True, exist_ok=True)
                   shutil.copyfile(icon_src, t)
-                  print("Updated icon:", t)
+                  print("Icon applied:", t)
+          EOF
+
+      - name: Apply custom UI patch files
+        run: |
+          python3 - <<'EOF'
+          from pathlib import Path
+          import re
+
+          patch_dir = Path("ui_patch")
+          if not patch_dir.exists():
+              print("No ui_patch directory; skipping.")
+              raise SystemExit(0)
+
+          candidates = [
+              p for p in Path(".").rglob("Theme.kt")
+              if "build/" not in p.as_posix() and "ui_patch/" not in p.as_posix()
+          ]
+          theme_dir = candidates[0].parent if candidates else Path("app/src/main/java/com/vidnova/app/ui/theme")
+          theme_dir.mkdir(parents=True, exist_ok=True)
+
+          pkg = "com.vidnova.app.ui.theme"
+          if candidates:
+              m = re.search(r'^\s*package\s+([a-zA-Z0-9_.]+)', candidates[0].read_text(encoding="utf-8", errors="ignore"), re.M)
+              if m:
+                  pkg = m.group(1)
+
+          for name in ["VidNovaTheme.kt", "NovaDownloadRow.kt"]:
+              src = patch_dir / name
+              if src.exists():
+                  txt = src.read_text(encoding="utf-8")
+                  txt = re.sub(r'^\s*package\s+[a-zA-Z0-9_.]+', f"package {pkg}", txt, count=1, flags=re.M)
+                  dst = theme_dir / name
+                  dst.write_text(txt, encoding="utf-8")
+                  print("Applied:", dst)
+
+          if candidates:
+              src = patch_dir / "VidNovaTheme.kt"
+              if src.exists():
+                  txt = src.read_text(encoding="utf-8")
+                  txt = re.sub(r'^\s*package\s+[a-zA-Z0-9_.]+', f"package {pkg}", txt, count=1, flags=re.M)
+                  candidates[0].write_text(txt, encoding="utf-8")
+                  print("Replaced theme:", candidates[0])
           EOF
 
       - name: Fix missing SettingsRepository import in VidNovaApplication.kt
@@ -146,7 +186,7 @@ jobs:
       - name: Show key errors
         if: failure()
         run: |
-          grep -nE "FAILED|e: file:|error:|Caused by:|Execution failed for task" build.log | head -n 40 || true
+          grep -nE "FAILED|e: file:|error:|Caused by:|Execution failed for task|AAPT" build.log | head -n 50 || true
 
       - name: Upload Debug APK
         if: success()
